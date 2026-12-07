@@ -170,11 +170,40 @@ def replace_block(src, name, content, path):
     return pat.sub(lambda _: f"<!-- {name} -->{content}<!-- /{name} -->", src)
 
 
+# Social card: every page with Open Graph tags gets the same preview image,
+# written between <!-- social --> markers right after og:description.
+# docs/og.png is rendered from docs/og.svg: rsvg-convert docs/og.svg -o docs/og.png
+OG_ALT = 'homepki: three-tier PKI for local development'
+SOCIAL_RE = re.compile(r"\n?<!-- social -->.*?<!-- /social -->|\n?<meta name=\"twitter:card\"[^>]*>", re.S)
+OG_DESC_RE = re.compile(r'<meta property="og:description"[^>]*>')
+
+
+def social(src, path):
+    if not OG_DESC_RE.search(src):
+        return src
+    if not os.path.exists(os.path.join(SITE, "og.png")):
+        problems.append(f"{SITE}/og.png: missing (render it from og.svg)")
+    img = BASE_URL + "og.png"
+    block = (
+        "<!-- social -->\n"
+        f'<meta property="og:image" content="{img}">\n'
+        '<meta property="og:image:width" content="1200">\n'
+        '<meta property="og:image:height" content="630">\n'
+        f'<meta property="og:image:alt" content="{html.escape(OG_ALT)}">\n'
+        '<meta name="twitter:card" content="summary_large_image">\n'
+        f'<meta name="twitter:image" content="{img}">\n'
+        "<!-- /social -->"
+    )
+    src = SOCIAL_RE.sub("", src)
+    return OG_DESC_RE.sub(lambda m: m.group(0) + "\n" + block, src, count=1)
+
+
 def sync():
     home = os.path.join(SITE, "index.html")
     src = open(home, encoding="utf-8").read()
     src = replace_block(src, "nav", nav("", False), home)
     src = replace_block(src, "footer", footer(""), home)
+    src = social(src, home)
     write_if_changed(home, src)
 
     for extra in ["404.html"]:
@@ -197,6 +226,7 @@ def sync():
         src = replace_block(src, "breadcrumb", breadcrumb(page, title), path)
         src = replace_block(src, "pager", pager(i), path)
         src = replace_block(src, "footer", footer("../"), path)
+        src = social(src, path)
         write_if_changed(path, src)
 
     listed = {p for p, _ in PAGES}
@@ -280,6 +310,8 @@ def validate():
             continue
         src = open(p, encoding="utf-8").read()
         mine = ids[os.path.normpath(p)]
+        if src.count("<main") != 1:
+            problems.append(f"{p}: needs exactly one <main> (Lighthouse: landmark-one-main)")
         for d in sorted({x for x in mine if mine.count(x) > 1}):
             problems.append(f"{p}: duplicate id {d!r}")
         for m in re.finditer(r"<(h2|h3)(\s[^>]*)?>", src):
